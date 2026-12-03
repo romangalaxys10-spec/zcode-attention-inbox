@@ -31,6 +31,11 @@ Kinds: `approval`, `question`, `stalled`, `failed`, `review`.
 4. repo-superagent needs_human: mirror with `--source repo-superagent`.
 5. Do not add an item the user just answered in the same sentence.
 
+## Wired outputs
+
+`add` pings [[phone-bridge]] if `~/.config/zcode-phone-bridge/config.json` exists.
+jarvis-tasks `need` already mirrors here. repo-superagent `needs_human` should too.
+
 ## Hard rules
 
 - Never execute the thing waiting for approval. The inbox is the stop.

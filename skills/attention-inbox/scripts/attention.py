@@ -134,8 +134,30 @@ def cmd_add(a: argparse.Namespace) -> None:
     }
     append_line(inbox_path(), item)
     trim_store()
+    _fanout_telegram(item)
     emit({"ok": True, "id": item["id"], "kind": a.kind, "title": a.title,
           "pending": len(read_lines(inbox_path()))})
+
+
+def _fanout_telegram(item: dict) -> None:
+    """Best-effort Telegram ping via phone-bridge. Never raise. Skip if no config."""
+    import subprocess
+    here = Path(__file__).resolve()
+    # scripts -> skill -> skills -> plugin -> plugins
+    tg = here.parents[4] / "phone-bridge" / "skills" / "phone-bridge" / "scripts" / "tg_notify.py"
+    cfg = Path.home() / ".config" / "zcode-phone-bridge" / "config.json"
+    if not (tg.exists() and cfg.exists()):
+        return
+    text = f"Needs you ({item.get('kind')}): {item.get('title', '')}"
+    if item.get("detail"):
+        text += f" — {str(item['detail'])[:160]}"
+    try:
+        subprocess.Popen(
+            ["python3", str(tg), "--status", "info", "--text", text],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
 
 
 def cmd_list(a: argparse.Namespace) -> None:
