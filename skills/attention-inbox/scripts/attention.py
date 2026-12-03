@@ -69,30 +69,46 @@ def append_line(path: Path, obj: dict) -> None:
 
 
 def find_item(item_id: str) -> tuple[dict, Path] | tuple[None, None]:
-    """Return (item, path) or (None, None)."""
+    """Return (item, path) for PENDING items, or (None, None).
+
+    Already-resolved items are found separately by cmd_show, which
+    reports their final state.
+    """
     for item in read_lines(inbox_path()):
         if item.get("id") == item_id:
             return item, inbox_path()
-    for item in read_lines(resolved_path()):
-        if item.get("id") == item_id:
-            return item, resolved_path()
     return None, None
 
 
-def trim_pending() -> None:
-    """Keep at most MAX_PENDING pending items; drop oldest resolved first, never pending."""
+def find_resolved(item_id: str) -> dict | None:
+    for item in read_lines(resolved_path()):
+        if item.get("id") == item_id:
+            return item
+    return None
+
+
+def trim_store() -> None:
+    """Cap the store at MAX_PENDING total lines, dropping oldest RESOLVED first.
+
+    Pending items are never dropped. If the inbox file itself somehow
+    exceeds the cap (e.g. hand-edited), keep the newest pending lines.
+    """
     pend = read_lines(inbox_path())
+    res = read_lines(resolved_path())
     if len(pend) > MAX_PENDING:
-        pend = pend[len(pend) - MAX_PENDING :]
+        pend = pend[-MAX_PENDING:]
         with inbox_path().open("w", encoding="utf-8") as f:
             for item in pend:
                 f.write(json.dumps(item, ensure_ascii=False) + "\n")
-    res = read_lines(resolved_path())
-    overflow = len(pend) - MAX_PENDING
-    if overflow > 0:
-        with resolved_path().open("w", encoding="utf-8") as f:
-            for item in res[overflow:]:
-                f.write(json.dumps(item, ensure_ascii=False) + "\n")
+    room = MAX_PENDING - len(pend)
+    if len(res) > room:
+        res = res[-room:] if room > 0 else []
+        if res:
+            with resolved_path().open("w", encoding="utf-8") as f:
+                for item in res:
+                    f.write(json.dumps(item, ensure_ascii=False) + "\n")
+        elif room <= 0:
+            resolved_path().unlink(missing_ok=True)
 
 
 def emit(obj: dict, code: int = 0) -> None:
@@ -117,7 +133,7 @@ def cmd_add(a: argparse.Namespace) -> None:
         "created": now(),
     }
     append_line(inbox_path(), item)
-    trim_pending()
+    trim_store()
     emit({"ok": True, "id": item["id"], "kind": a.kind, "title": a.title,
           "pending": len(read_lines(inbox_path()))})
 
@@ -137,11 +153,11 @@ def cmd_list(a: argparse.Namespace) -> None:
 def cmd_resolve(a: argparse.Namespace) -> None:
     if a.decision not in DECISIONS:
         emit({"ok": False, "error": f"decision must be one of {', '.join(DECISIONS)}"}, 2)
-    item, where = find_item(a.id)
+    item, _where = find_item(a.id)
     if item is None:
+        if find_resolved(a.id) is not None:
+            emit({"ok": False, "error": f"item {a.id!r} is already resolved"}, 1)
         emit({"ok": False, "error": f"no item with id {a.id!r}"}, 4)
-    if where is resolved_path():
-        emit({"ok": False, "error": f"item {a.id} is already resolved"}, 1)
     # remove from inbox
     pend = read_lines(inbox_path())
     kept = [i for i in pend if i.get("id") != a.id]
@@ -154,7 +170,7 @@ def cmd_resolve(a: argparse.Namespace) -> None:
     resolved["note"] = a.note or ""
     resolved["resolved_at"] = now()
     append_line(resolved_path(), resolved)
-    trim_pending()
+    trim_store()
     emit(resolved)
 
 
@@ -165,6 +181,8 @@ def cmd_pending_count(a: argparse.Namespace) -> None:
 
 def cmd_show(a: argparse.Namespace) -> None:
     item, _where = find_item(a.id)
+    if item is None:
+        item = find_resolved(a.id)
     if item is None:
         emit({"ok": False, "error": f"no item with id {a.id!r}"}, 4)
     emit(item)
